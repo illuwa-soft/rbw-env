@@ -3,7 +3,7 @@ set -euo pipefail
 
 fail() { printf 'rbw-env: %s\n' "$1" >&2; exit 1; }
 
-[ "$#" -ge 1 ] || fail 'usage: rbw-env [--folder] <exact-folder> [-- <command> [args...]] | rbw-env list | rbw-env show <folder>/<KEY>'
+[ "$#" -ge 1 ] || fail 'usage: rbw-env [--folder] <exact-folder> [-- <command> [args...]] | rbw-env list | rbw-env show <folder>/<KEY> | rbw-env unlock | rbw-env bw <args...>'
 mode=folder
 case $1 in
   --folder)
@@ -26,6 +26,15 @@ case $1 in
     [ -n "$folder" ] && [[ $key =~ ^[A-Z_][A-Z0-9_]*$ ]] || fail 'invalid selector'
     mode=show
     ;;
+  unlock)
+    [ "$#" -eq 1 ] || fail 'unlock takes no arguments'
+    mode=unlock
+    ;;
+  bw)
+    [ "$#" -ge 2 ] || fail 'bw requires arguments'
+    shift
+    mode=bw
+    ;;
   __complete-show)
     if [ "${RBW_ENV_INTERNAL_COMPLETE:-}" = 1 ]; then
       [ "$#" -eq 2 ] || fail '__complete-show requires exactly one prefix'
@@ -44,7 +53,7 @@ case $1 in
 esac
 
 if [ -n "${HOME:-}" ]; then
-  PATH=${PATH:+$PATH:}$HOME/.cargo/bin:$HOME/.local/bin
+  PATH=${PATH:+$PATH:}$HOME/.local/bin
 fi
 
 run_command=false
@@ -54,6 +63,48 @@ if [ "$mode" = folder ] && [ "$#" -gt 0 ]; then
   [ "$#" -gt 0 ] || fail 'command required after --'
   run_command=true
 fi
+
+# The session key comes from BW_SESSION or, on macOS, from the login keychain.
+# It is passed only to bw and never reaches the injected command.
+keychain_service=rbw-env
+session=${BW_SESSION:-}
+unset BW_SESSION
+if [ -z "$session" ] && command -v security >/dev/null 2>&1; then
+  session=$(security find-generic-password -s "$keychain_service" -w 2>/dev/null || :)
+fi
+run_bw() { BW_SESSION=$session bw "$@"; }
+
+unlock_vault() {
+  # bw prompts on stderr and prints only the new session key on stdout.
+  session=$(BW_SESSION='' bw unlock --raw) && [ -n "$session" ] || return 1
+  [[ $session =~ ^[A-Za-z0-9+/=]+$ ]] || return 1
+  if command -v security >/dev/null 2>&1; then
+    # Interactive mode reads the command from stdin, keeping the key out of argv.
+    printf 'add-generic-password -U -a rbw-env -s %s -w "%s"\n' "$keychain_service" "$session" |
+      security -i >/dev/null 2>&1
+    [ "$(security find-generic-password -s "$keychain_service" -w 2>/dev/null || :)" = "$session" ] || return 1
+  fi
+}
+
+# Print one array of {id, name, folder, type, notes}. Only Secure Notes in the
+# wanted folder keep their notes; every other value is dropped before storage.
+load_vault() {
+  local folders items
+  folders=$(run_bw --nointeraction list folders 2>/dev/null) || return 1
+  items=$(run_bw --nointeraction list items 2>/dev/null) || return 1
+  # shellcheck disable=SC2016 # jq programs expand jq variables, not shell variables.
+  printf '%s\n%s\n' "$folders" "$items" | "$jq" -sce --arg wanted "${1:-}" '
+    if length != 2 or any(.[]; type != "array" or any(.[]; type != "object"))
+    then error("malformed vault")
+    else (.[0] | map(select(.id | type == "string") | {key: .id, value: .name}) | from_entries) as $names |
+      [.[1][] |
+        (if .folderId == null then null else ($names[.folderId] // error("unknown folder")) end) as $folder |
+        (if (.type | type) != "number" then error("malformed type")
+         elif .type == 2 then "Note" else "Other" end) as $type |
+        {id, name, folder: $folder, type: $type,
+         notes: (if $type == "Note" and $wanted != "" and $folder == $wanted then .notes else null end)}]
+    end' 2>/dev/null || return 2
+}
 
 # shellcheck disable=SC2016 # jq programs expand jq variables, not shell variables.
 metadata_projection='
@@ -97,10 +148,9 @@ metadata_projection='
   end'
 
 if [ "$mode" = complete ]; then
-  rbw=$(command -v rbw 2>/dev/null) || exit 0
+  command -v bw >/dev/null 2>&1 || exit 0
   jq=$(command -v jq 2>/dev/null) || exit 0
-  "$rbw" unlocked >/dev/null 2>&1 || exit 0
-  list_json=$("$rbw" list --raw 2>/dev/null) || exit 0
+  list_json=$(load_vault 2>/dev/null) || exit 0
   # Internal completion surface: validated metadata paths only; never item details or unlock.
   # shellcheck disable=SC2016 # jq programs expand jq variables, not shell variables.
   printf '%s' "$list_json" | "$jq" -ser --arg prefix "$prefix" "$metadata_projection"'
@@ -122,38 +172,39 @@ if [ "$mode" = complete ]; then
   exit 0
 fi
 
-command -v rbw >/dev/null 2>&1 || fail 'required command not found: rbw'
+command -v bw >/dev/null 2>&1 || fail 'required command not found: bw (install the official Bitwarden CLI)'
+if [ "$mode" = bw ]; then
+  run_bw "$@"
+  exit 0
+fi
+if [ "$mode" = unlock ]; then
+  [ -t 0 ] || fail 'unlock requires an interactive terminal'
+  unlock_vault || fail 'unlock failed'
+  run_bw --nointeraction sync >/dev/null 2>&1 || fail 'unlocked, but the vault sync failed'
+  if command -v security >/dev/null 2>&1; then
+    printf 'rbw-env: unlocked; session key saved in the login keychain\n' >&2
+  else
+    printf 'rbw-env: vault can be unlocked; set BW_SESSION to keep it unlocked on this system\n' >&2
+  fi
+  exit 0
+fi
 # shellcheck disable=SC2016 # Backticks are literal installation guidance.
 command -v jq >/dev/null 2>&1 || fail 'required command not found: jq; install jq with your system package manager (for example, `brew install jq` on macOS), then retry'
-rbw=$(command -v rbw)
 jq=$(command -v jq)
 
-pinentry=''
-configured=$("$rbw" config show 2>/dev/null | "$jq" -er '.pinentry | strings | select(length > 0)' 2>/dev/null || :)
-if [ -n "$configured" ]; then
-  if case "$configured" in */*) [ -x "$configured" ];; *) command -v "$configured" >/dev/null 2>&1;; esac; then
-    pinentry=$configured
-  else
-    # shellcheck disable=SC2016 # Backticks are literal remediation guidance.
-    fail 'configured rbw pinentry is unusable; update it with `rbw config set pinentry <command-or-path>`'
-  fi
-else
-  for candidate in pinentry pinentry-curses pinentry-tty pinentry-mac; do
-    if command -v "$candidate" >/dev/null 2>&1; then pinentry=$candidate; break; fi
-  done
-fi
-[ -n "$pinentry" ] || fail 'no usable pinentry found (configure rbw pinentry or install pinentry, pinentry-curses, pinentry-tty, or pinentry-mac)'
-
-if ! "$rbw" unlocked >/dev/null 2>&1; then
+wanted=''
+[ "$mode" = list ] || wanted=$folder
+status=0
+list_json=$(load_vault "$wanted") || status=$?
+if [ "$status" -eq 1 ]; then
   # shellcheck disable=SC2016 # Backticks are literal user guidance.
-  [ -t 0 ] || fail 'rbw is locked or unavailable; run `rbw unlock` interactively, then retry'
-  "$rbw" unlock >/dev/null 2>&1 || fail 'interactive rbw unlock failed'
-  "$rbw" unlocked >/dev/null 2>&1 || fail 'rbw remains locked after interactive unlock'
+  [ -t 0 ] || fail 'vault is locked or unavailable; run `rbw-env unlock` interactively, then retry'
+  unlock_vault || fail 'interactive unlock failed'
+  status=0
+  list_json=$(load_vault "$wanted") || status=$?
+  [ "$status" -ne 1 ] || fail 'vault remains locked or unavailable after interactive unlock'
 fi
-
-if ! list_json=$("$rbw" list --raw 2>/dev/null); then
-  fail 'could not enumerate rbw entries; for invalid mac, use rbw get with a verified item UUID (not name/path); keep secret output out of logs'
-fi
+[ "$status" -eq 0 ] || fail 'vault results are malformed'
 if [ "$mode" = list ]; then
   # shellcheck disable=SC2016 # jq programs expand jq variables, not shell variables.
   if ! tree=$(printf '%s' "$list_json" | "$jq" -ser "$metadata_projection"'
@@ -178,15 +229,13 @@ if [ "$mode" = show ]; then
     fail 'Secure Note is missing, malformed, or ambiguous'
   fi
   # shellcheck disable=SC2016 # jq programs expand jq variables, not shell variables.
-  if ! value=$("$rbw" get "$id" --raw 2>/dev/null | "$jq" -ser \
+  if ! value=$(printf '%s' "$list_json" | "$jq" -er \
       --arg id "$id" --arg folder "$folder" --arg name "$key" '
-        if length != 1 then error("multiple documents") else .[0] |
-          select(type == "object" and .id == $id and .folder == $folder and .name == $name and
-            has("data") and .data == null and (.notes | type) == "string") |
+        .[] | select(.id == $id and .folder == $folder and .name == $name and
+            (.notes | type) == "string") |
           (.notes | split("\n")[0] | rtrimstr("\r")) as $value |
           select(($value | length) > 0 and ($value | contains("\u0000") | not)) |
           $value
-        end
       ' 2>/dev/null); then
     fail 'Secure Note is missing, malformed, or has an empty first line'
   fi
@@ -234,15 +283,13 @@ done <<<"$entries"
 
 for ((i=0; i<${#keys[@]}; i++)); do
   # shellcheck disable=SC2016 # jq programs expand jq variables, not shell variables.
-  if ! value=$("$rbw" get "${ids[$i]}" --raw 2>/dev/null | "$jq" -ser \
+  if ! value=$(printf '%s' "$list_json" | "$jq" -er \
       --arg id "${ids[$i]}" --arg folder "$folder" --arg name "${keys[$i]}" '
-        if length != 1 then error("multiple documents") else .[0] |
-          select(type == "object" and .id == $id and .folder == $folder and .name == $name and
-            has("data") and .data == null and (.notes | type) == "string") |
+        .[] | select(.id == $id and .folder == $folder and .name == $name and
+            (.notes | type) == "string") |
           (.notes | split("\n")[0] | rtrimstr("\r")) as $value |
           select(($value | length) > 0 and ($value | contains("\u0000") | not)) |
           $value
-        end
       ' 2>/dev/null); then
     fail 'a Secure Note is missing, malformed, ambiguous, or has an empty first line'
   fi

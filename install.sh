@@ -2,30 +2,12 @@
 set -eu
 
 fail() { printf 'rbw-env installer: %s\n' "$1" >&2; exit 1; }
-for dependency in curl rbw; do
+for dependency in curl bw; do
   command -v "$dependency" >/dev/null 2>&1 || fail "required command not found: $dependency"
 done
 # shellcheck disable=SC2016 # Backticks are literal installation guidance.
 command -v jq >/dev/null 2>&1 || fail 'required command not found: jq; install jq with your system package manager (for example, `brew install jq` on macOS), then retry'
 command -v mktemp >/dev/null 2>&1 || fail 'required command not found: mktemp'
-
-rbw=$(command -v rbw)
-jq=$(command -v jq)
-pinentry=''
-configured=$("$rbw" config show 2>/dev/null | "$jq" -er '.pinentry | strings | select(length > 0)' 2>/dev/null || :)
-if [ -n "$configured" ]; then
-  if case "$configured" in */*) [ -x "$configured" ];; *) command -v "$configured" >/dev/null 2>&1;; esac; then
-    pinentry=$configured
-  else
-    # shellcheck disable=SC2016 # Backticks are literal remediation guidance.
-    fail 'configured rbw pinentry is unusable; update it with `rbw config set pinentry <command-or-path>`'
-  fi
-else
-  for candidate in pinentry pinentry-curses pinentry-tty pinentry-mac; do
-    if command -v "$candidate" >/dev/null 2>&1; then pinentry=$candidate; break; fi
-  done
-fi
-[ -n "$pinentry" ] || fail 'no usable pinentry found (configure rbw pinentry or install one)'
 
 install_dir=${RBW_ENV_INSTALL_DIR:-"$HOME/.local/bin"}
 completion_dir=${RBW_ENV_ZSH_COMPLETION_DIR:-"${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions"}

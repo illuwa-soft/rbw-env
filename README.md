@@ -1,6 +1,6 @@
 # rbw-env
 
-Minimal Bash bridge from an exact [rbw](https://github.com/doy/rbw) folder to environment variables.
+Minimal Bash bridge from an exact Bitwarden folder to environment variables, using the official [`bw`](https://bitwarden.com/help/cli/) CLI. Works with Bitwarden and other servers `bw` is configured for. The name is historical: [rbw](https://github.com/doy/rbw) is no longer used, because its `edit` corrupts items that have their own encryption key ([doy/rbw#364](https://github.com/doy/rbw/issues/364)).
 
 ## Install
 
@@ -8,7 +8,7 @@ Minimal Bash bridge from an exact [rbw](https://github.com/doy/rbw) folder to en
 curl -fsSL https://raw.githubusercontent.com/illuwa-soft/rbw-env/main/install.sh | bash
 ```
 
-Installs the current published helper to `${RBW_ENV_INSTALL_DIR:-$HOME/.local/bin}` and its zsh completion to `${RBW_ENV_ZSH_COMPLETION_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions}`, verifies separate checked-in SHA-256 values, and never edits shell profiles. The same command updates an existing installation. The entry point follows `main`; each installer pins both downloads to an immutable commit and verifies their checksums. Requires Bash, `curl`, `rbw`, `jq`, `mktemp`, a SHA-256 command (`sha256sum` or `shasum`), and a usable pinentry implementation. Install `jq` separately with your system package manager (for example, `brew install jq` on macOS); the installer never installs packages. If rbw config names a pinentry, that exact command or path must be usable; PATH discovery is used only when no pinentry is configured.
+Installs the current published helper to `${RBW_ENV_INSTALL_DIR:-$HOME/.local/bin}` and its zsh completion to `${RBW_ENV_ZSH_COMPLETION_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions}`, verifies separate checked-in SHA-256 values, and never edits shell profiles. The same command updates an existing installation. The entry point follows `main`; each installer pins both downloads to an immutable commit and verifies their checksums. Requires Bash, `curl`, `bw` (logged in with `bw login`), `jq`, `mktemp`, and a SHA-256 command (`sha256sum` or `shasum`). Install `jq` separately with your system package manager (for example, `brew install jq` on macOS); the installer never installs packages.
 
 ## Bitwarden layout
 
@@ -69,7 +69,7 @@ This alternate command is only for completion-path troubleshooting; it is not re
 
 `rbw-env show env/<TAB>` then completes validated metadata paths incrementally. The vault must already be unlocked; completion never prompts or unlocks it.
 
-`list` and `show` are reserved subcommands. To use either word as an exact folder name, disambiguate it with `--folder`, for example `rbw-env --folder list`.
+`list`, `show`, `unlock` and `bw` are reserved subcommands. To use one of these words as an exact folder name, disambiguate it with `--folder`, for example `rbw-env --folder list`.
 
 Emit lines for a Hermes command secret source:
 
@@ -85,23 +85,34 @@ Inject variables and replace the process without shell evaluation:
 rbw-env hermes/production -- your-command 'argument with spaces'
 ```
 
-When the agent is locked, `rbw-env` runs `rbw unlock` once only if standard input is an interactive terminal, then verifies that the agent unlocked before continuing. Noninteractive use fails closed with guidance to unlock manually before retrying:
+### Unlock
+
+Unlock once from an interactive terminal:
 
 ```bash
-rbw unlock
+rbw-env unlock
 ```
 
-`rbw-env` never accepts a master password in arguments or environment variables, creates a secret temp file, enables shell tracing, or includes secret values in its own errors or command arguments.
+On macOS this saves the `bw` session key in the login keychain (service `rbw-env`), so every later terminal and noninteractive process can read the vault. Anyone who can run programs as your user while the keychain is unlocked can do the same. Running `bw unlock` or `bw lock` directly invalidates the saved key; run `rbw-env unlock` again. To revoke access: `bw lock` and `security delete-generic-password -s rbw-env`.
 
-## Lookup failures
+On other systems, export `BW_SESSION` yourself. `BW_SESSION` always takes precedence, and is removed from the environment of injected commands.
 
-`rbw-env` supports Secure Notes, not Login fields. It lists the vault before
-selecting a folder or note, so an `invalid mac` error may come from another item;
-it does not establish that the requested item is damaged. Use `rbw get` directly
-with an item UUID verified in the official client, rather than a name/path.
-Keep secret output out of terminal captures, agent output and logs. In rbw 1.15.0,
-an absent UUID falls back to name search; direct lookup is not a guaranteed fix.
-Stop if it fails. `rbw-env` does not automatically retry or switch items.
+If the vault is locked, a lookup asks for the master password only when standard input is a terminal; otherwise it fails closed. `rbw-env` never accepts a master password in arguments or environment variables, creates a secret temp file, enables shell tracing, or includes secret values in its own errors or command arguments.
+
+### Sync and edit
+
+`rbw-env` does not sync automatically. `rbw-env bw` runs `bw` with the saved session key:
+
+```bash
+rbw-env bw sync
+rbw-env bw get item <id> | jq '.notes = "new value"' | bw encode | rbw-env bw edit item <id>
+```
+
+Do not put real values in a command line. Read them from a file descriptor or a prompt instead.
+
+### Upgrading from the rbw version
+
+Run `bw login` and `rbw-env unlock`. Existing folders, notes, `show`, `list` and command injection work unchanged. Replace `rbw unlock` with `rbw-env unlock`, and `rbw sync` with `rbw-env bw sync`.
 
 ## Test
 
@@ -109,6 +120,6 @@ Stop if it fails. `rbw-env` does not automatically retry or switch items.
 ./test.sh
 ```
 
-The test uses fake `rbw`, pinentry, and `curl` commands, a thin wrapper around the host `jq`, and standard-library-only `python3` for exact output bytes and PTY checks. Hermes is not required; this tests rbw-env's output contract, not a consumer's parser. Installer fixtures come from its pinned Git commit and must match the working-tree helper and completion. It never contacts a vault or the network.
+The test uses fake `bw`, `security`, and `curl` commands, a thin wrapper around the host `jq`, and standard-library-only `python3` for exact output bytes and PTY checks. Hermes is not required; this tests rbw-env's output contract, not a consumer's parser. Installer fixtures come from its pinned Git commit and must match the working-tree helper and completion. It never contacts a vault or the network.
 
 When publishing helper or completion changes, update the installer's immutable commit URLs and checksums to the merged source before considering deployment complete. The tests reject stale installer artifacts. Explicit old tag URLs remain historical versions; use the default `main/install.sh` command for updates.
