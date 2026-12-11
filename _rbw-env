@@ -5,6 +5,8 @@ _rbw-env() {
     local -a commands=(
       'list:list usable selectors'
       'show:print one selected value'
+      'unlock:unlock the vault and save the session key'
+      'bw:run bw with the saved session key'
       '--folder:use a reserved word as an exact folder'
     )
     _describe -t commands 'rbw-env command' commands
