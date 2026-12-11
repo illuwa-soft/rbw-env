@@ -10,8 +10,8 @@ printf '%s\n' 'PROFILE_SENTINEL' >"$TMP/home/.zshrc"
 REAL_JQ=$(command -v jq)
 PYTHON3=$(command -v python3)
 # The installer deliberately downloads the released artifact, not working-tree bytes.
-git -C "$ROOT" show 4e4f1f1571eade3eb7a793f9dcf3794783c1fc34:rbw-env >"$TMP/released-rbw-env"
-git -C "$ROOT" show 4e4f1f1571eade3eb7a793f9dcf3794783c1fc34:_rbw-env >"$TMP/released-completion"
+git -C "$ROOT" show 043206b63fc77685b05f888a4497ae6253a749d2:rbw-env >"$TMP/released-rbw-env"
+git -C "$ROOT" show 043206b63fc77685b05f888a4497ae6253a749d2:_rbw-env >"$TMP/released-completion"
 export REAL_JQ BW_LOG="$TMP/bw.log" SECURITY_LOG="$TMP/security.log" KEYCHAIN="$TMP/keychain" UNLOCKED_SESSION='c2Vzc2lvbg+/==' RBW_DOWNLOAD_SOURCE="$TMP/released-rbw-env" RBW_COMPLETION_DOWNLOAD_SOURCE="$TMP/released-completion" RBW_CURL_LOG="$TMP/curl.log" PACKAGE_LOG="$TMP/package.log"
 
 cat >"$TMP/bin/jq" <<'SH'
@@ -22,8 +22,8 @@ cat >"$TMP/bin/curl" <<'SH'
 #!/bin/bash
 [ "$#" -eq 4 ] && [ "$1" = -fsSL ] && [ "$3" = -o ] || exit 2
 printf '%s\n%s\n%s\n' "$2" "$4" "$(umask)" >>"$RBW_CURL_LOG"
-[ "$2" = 'https://raw.githubusercontent.com/illuwa-soft/rbw-env/4e4f1f1571eade3eb7a793f9dcf3794783c1fc34/rbw-env' ] ||
-  [ "$2" = 'https://raw.githubusercontent.com/illuwa-soft/rbw-env/4e4f1f1571eade3eb7a793f9dcf3794783c1fc34/_rbw-env' ] || exit 22
+[ "$2" = 'https://raw.githubusercontent.com/illuwa-soft/rbw-env/043206b63fc77685b05f888a4497ae6253a749d2/rbw-env' ] ||
+  [ "$2" = 'https://raw.githubusercontent.com/illuwa-soft/rbw-env/043206b63fc77685b05f888a4497ae6253a749d2/_rbw-env' ] || exit 22
 case "$2:${RBW_CURL_CASE:-ok}" in
   */rbw-env:corrupt) printf '%s\n' SECRET_CORRUPT_DOWNLOAD >"$4" ;;
   */_rbw-env:corrupt_completion) printf '%s\n' SECRET_CORRUPT_COMPLETION_DOWNLOAD >"$4" ;;
@@ -451,8 +451,8 @@ check "command omission after -- is rejected" contains "$TMP/err" 'command requi
 
 : >"$RBW_CURL_LOG"
 RBW_ENV_VERSION=main run_install || fail "fixed installer ref"
-check "installer ignores mutable ref override and uses pinned commit" contains "$RBW_CURL_LOG" '/4e4f1f1571eade3eb7a793f9dcf3794783c1fc34/rbw-env'
-check "installer downloads immutable completion" contains "$RBW_CURL_LOG" '/4e4f1f1571eade3eb7a793f9dcf3794783c1fc34/_rbw-env'
+check "installer ignores mutable ref override and uses pinned commit" contains "$RBW_CURL_LOG" '/043206b63fc77685b05f888a4497ae6253a749d2/rbw-env'
+check "installer downloads immutable completion" contains "$RBW_CURL_LOG" '/043206b63fc77685b05f888a4497ae6253a749d2/_rbw-env'
 check "installer helper is current, not a stale release" cmp -s "$RBW_DOWNLOAD_SOURCE" "$ROOT/rbw-env"
 check "installer completion is current, not a stale release" cmp -s "$RBW_COMPLETION_DOWNLOAD_SOURCE" "$ROOT/_rbw-env"
 check "installer writes exact checked helper bytes" equals "$TMP/install/rbw-env" "$(cat "$RBW_DOWNLOAD_SOURCE")"

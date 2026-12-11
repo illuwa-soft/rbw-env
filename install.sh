@@ -41,10 +41,10 @@ completion_pending=$(mktemp "$completion_dir/._rbw-env.XXXXXX") || {
   fail 'could not create completion staging file'
 }
 trap cleanup_install EXIT HUP INT TERM
-if ! curl -fsSL "https://raw.githubusercontent.com/illuwa-soft/rbw-env/4e4f1f1571eade3eb7a793f9dcf3794783c1fc34/rbw-env" -o "$pending"; then
+if ! curl -fsSL "https://raw.githubusercontent.com/illuwa-soft/rbw-env/043206b63fc77685b05f888a4497ae6253a749d2/rbw-env" -o "$pending"; then
   fail 'rbw-env download failed'
 fi
-if ! curl -fsSL "https://raw.githubusercontent.com/illuwa-soft/rbw-env/4e4f1f1571eade3eb7a793f9dcf3794783c1fc34/_rbw-env" -o "$completion_pending"; then
+if ! curl -fsSL "https://raw.githubusercontent.com/illuwa-soft/rbw-env/043206b63fc77685b05f888a4497ae6253a749d2/_rbw-env" -o "$completion_pending"; then
   fail 'completion download failed'
 fi
 [ -f "$pending" ] && [ ! -L "$pending" ] || fail 'rbw-env download is not a regular file'
@@ -55,7 +55,7 @@ fi
 if [ -e "$completion_destination" ] || [ -L "$completion_destination" ]; then
   [ -f "$completion_destination" ] && [ ! -L "$completion_destination" ] || fail 'completion destination is not a regular file'
 fi
-expected=1f6b9f6cd4d660db37efcc1f040d31230c188c591eff8bd80c06f2ba512c06e6
+expected=3c867f6fcfc98297e890d4873737eb714ad15e9cb635ff4defc894a8a0522e23
 completion_expected=7a275bccd4bfa32f4535fbb7ff507aad12270dec334fe44b1ad10093788882d9
 if command -v sha256sum >/dev/null 2>&1; then
   checksum=$(sha256sum "$pending") || fail 'rbw-env checksum calculation failed'
