@@ -89,9 +89,14 @@ unlock_vault() {
 # Print one array of {id, name, folder, type, notes}. Only Secure Notes in the
 # wanted folder keep their notes; every other value is dropped before storage.
 load_vault() {
-  local folders items
-  folders=$(run_bw --nointeraction list folders 2>/dev/null) || return 1
-  items=$(run_bw --nointeraction list items 2>/dev/null) || return 1
+  local folders='' items
+  # Each bw call takes seconds, so run both at once. Callers use a subshell,
+  # so descriptor 3 stays private.
+  exec 3< <(folders=$(run_bw --nointeraction list folders 2>/dev/null) && printf '%s' "$folders")
+  items=$(run_bw --nointeraction list items 2>/dev/null) || items=''
+  IFS= read -r -d '' folders <&3 || :
+  # Either call leaves nothing here when it fails.
+  [ -n "$folders" ] && [ -n "$items" ] || return 1
   # shellcheck disable=SC2016 # jq programs expand jq variables, not shell variables.
   printf '%s\n%s\n' "$folders" "$items" | "$jq" -sce --arg wanted "${1:-}" '
     if length != 2 or any(.[]; type != "array" or any(.[]; type != "object"))

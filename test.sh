@@ -190,6 +190,7 @@ run_complete() { out=$1; err=$2; shift 2; RBW_ENV_INTERNAL_COMPLETE=1 PATH="$TMP
 run_tty() { out=$1; err=$2; shift 2; PATH="$TMP/bin" "$PYTHON3" "$TMP/pty-run.py" "$out" "$err" /bin/bash "$ROOT/rbw-env" "$@"; }
 run_install() { PATH="$TMP/bin:/usr/bin:/bin:/sbin" HOME="$TMP/home" RBW_ENV_INSTALL_DIR="$TMP/install" RBW_ENV_ZSH_COMPLETION_DIR="$TMP/completions" /bin/bash "$ROOT/install.sh" >"$TMP/out" 2>"$TMP/err"; }
 equals() { [ "$(cat "$1")" = "$2" ]; }
+equals_sorted() { [ "$(sort "$1")" = "$2" ]; }
 contains() { case $(cat "$1") in *"$2"*) return 0;; *) return 1;; esac; }
 not_contains() { ! contains "$1" "$2"; }
 count_log() { [ "$(grep -c "^$2$" "$1" || :)" -eq "$3" ]; }
@@ -216,14 +217,14 @@ for lookup_mode in folder command list show completion; do
     check "$lookup_mode hides upstream output" not_contains "$TMP/err" SECRET_
   fi
   check "$lookup_mode list failure emits no stdout or child output" test ! -s "$TMP/out"
-  check "$lookup_mode stops after the first failed lookup" equals "$BW_LOG" 'list folders'
+  check "$lookup_mode does not retry a failed lookup" equals_sorted "$BW_LOG" $'list folders\nlist items'
 done
 
 : >"$BW_LOG"
 run "$TMP/out" "$TMP/err" target || fail dotenv
 check "bw Secure Note contract and first Notes line" equals "$TMP/out" "API_TOKEN='fake-value'"
 check "exact folder only" not_contains "$TMP/out" SHOULD_NOT_APPEAR
-check "a lookup makes exactly two bw calls" equals "$BW_LOG" $'list folders\nlist items'
+check "a lookup makes exactly two bw calls" equals_sorted "$BW_LOG" $'list folders\nlist items'
 for bad in unknown_folder folders_malformed; do
   if RBW_CASE=$bad run "$TMP/out" "$TMP/err" target; then fail "$bad accepted"; fi
   check "$bad fails generically" equals "$TMP/err" 'rbw-env: vault results are malformed'
@@ -291,7 +292,7 @@ check "completion never unlocks" count_prefix_log "$BW_LOG" unlock 0
 RBW_CASE=locked run_complete "$TMP/out" "$TMP/err" 'env/' || fail "locked completion should be silent success"
 check "locked or unavailable completion returns no candidates" test ! -s "$TMP/out"
 check "locked or unavailable completion returns no errors" test ! -s "$TMP/err"
-check "locked completion stops before listing metadata" count_log "$BW_LOG" 'list items' 3
+check "locked completion does not retry" count_log "$BW_LOG" 'list items' 4
 check "locked completion never invokes unlock" count_prefix_log "$BW_LOG" unlock 0
 RBW_CASE=list_malformed run_complete "$TMP/out" "$TMP/err" 'env/' || fail "malformed completion should be silent success"
 check "malformed completion returns no candidates" test ! -s "$TMP/out"
